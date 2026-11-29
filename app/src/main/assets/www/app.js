@@ -138,9 +138,9 @@ function parseTime(v) {
   if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
   const d = Date.parse(v); return isNaN(d) ? null : d;
 }
-const TXT_KEYS = ['desc', 'description', 'standerddesc', 'activity', 'status', 'message', 'event', 'operation', 'info', 'content', 'state', 'detail', 'remark', 'statusdescription', 'status_description'];
+const TXT_KEYS = ['desc', 'description', 'standerddesc', 'activity', 'status', 'message', 'event', 'operation', 'info', 'content', 'state', 'detail', 'remark', 'statusdescription', 'status_description', 'title', 'text', 'name', 'comment', 'action', 'statusname', 'status_name', 'stage', 'step', 'operation_name', 'state_name', 'статус', 'описание'];
 const PLC_KEYS = ['location', 'place', 'city', 'address', 'region', 'office', 'areaname', 'locationname', 'postoffice'];
-const TIME_RE = /(time|date|dt|when|moment|created|occur)/i;
+const TIME_RE = /(time|date|dt|when|moment|created|updated|occur|_at$|[a-z]At$|^ts$|дата|время)/i;
 function lowerMap(o) { const m = {}; for (const k in o) m[k.toLowerCase()] = o[k]; return m; }
 function toEv(o) {
   let t = null;
@@ -150,6 +150,14 @@ function toEv(o) {
   let x = '', p = '';
   for (const k of TXT_KEYS) { if (typeof m[k] === 'string' && m[k].trim()) { x = m[k].trim(); break; } }
   for (const k of PLC_KEYS) { if (typeof m[k] === 'string' && m[k].trim()) { p = m[k].trim(); break; } }
+  if (!x) {
+    let best = '';
+    for (const k in o) {
+      const v = o[k];
+      if (typeof v === 'string' && !TIME_RE.test(k) && !/^https?:/.test(v) && !/^[\d\s.,:+-]+$/.test(v) && v.length >= 4 && v.length <= 200 && v.length > best.length) best = v;
+    }
+    x = best.trim();
+  }
   if (!x) return null;
   return { t, text: x, place: p };
 }
@@ -260,29 +268,58 @@ function scrape(url, n, form) {
     setTimeout(() => { if (scrapes[id]) { delete scrapes[id]; res(null); } }, 180000);
   });
 }
-const DRE = /(\d{1,2}[.\/]\d{1,2}[.\/]\d{4}|\d{4}-\d{2}-\d{2})(?:[ T,]+(\d{1,2}:\d{2}(?::\d{2})?))?/;
+const DRE = /(\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}|\d{4}-\d{2}-\d{2})(?:[ T,]+(\d{1,2}:\d{2}(?::\d{2})?))?/;
+const DRE2 = /(\d{1,2})\s+(янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)[а-яё]*\.?(?:\s+(\d{4}))?(?:\s*г\.?)?(?:[ ,вв]+(\d{1,2}:\d{2}))?/i;
 const TRE = /^\d{1,2}:\d{2}(?::\d{2})?$/;
 const JUNK = /cookie|©|copyright|политик|privacy|конфиденц|подпис|войти|регистрац/i;
-function parseTextEvents(text, n) {
-  if (String(text).toUpperCase().indexOf(n) < 0) return [];
+const NOTFOUND = /не найден|не найдено|ничего не найд|not found|неверн|не существует|ошибк/i;
+function monIdx(m) {
+  m = m.toLowerCase(); if (m.indexOf('май') === 0 || m.indexOf('мая') === 0) return 4;
+  return ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'].findIndex((x) => m.indexOf(x) === 0);
+}
+function findDate(line) {
+  let m = line.match(DRE);
+  if (m) {
+    const ds = m[1].replace(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{2})$/, '$1.$2.20$3');
+    const t = parseTime(ds + ' ' + (m[2] || '00:00'));
+    return t ? { t, index: m.index, len: m[0].length, hasTime: !!m[2] } : null;
+  }
+  m = line.match(DRE2);
+  if (m) {
+    const mon = monIdx(m[2]); if (mon < 0) return null;
+    const y = m[3] ? +m[3] : new Date().getFullYear();
+    const tm = (m[4] || '00:00').split(':');
+    let d = new Date(y, mon, +m[1], +tm[0], +tm[1]);
+    if (!m[3] && d.getTime() > Date.now() + 864e5) d = new Date(y - 1, mon, +m[1], +tm[0], +tm[1]);
+    return { t: d.getTime(), index: m.index, len: m[0].length, hasTime: !!m[4] };
+  }
+  return null;
+}
+function parseTextEvents(text, n, loose) {
+  if (!loose && String(text).toUpperCase().indexOf(n) < 0) return [];
   const lines = String(text).split(/\n+/).map((x) => x.trim()).filter(Boolean);
   const out = []; const now = Date.now();
   for (let i = 0; i < lines.length && out.length < 60; i++) {
-    const m = lines[i].match(DRE); if (!m) continue;
-    let time = m[2];
+    const fd = findDate(lines[i]); if (!fd) continue;
+    let t = fd.t;
     const parts = [];
-    const rest = (lines[i].slice(0, m.index) + ' ' + lines[i].slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim();
+    const rest = (lines[i].slice(0, fd.index) + ' ' + lines[i].slice(fd.index + fd.len)).replace(/\s+/g, ' ').replace(/^[\s,;:—-]+|[\s,;:—-]+$/g, '');
     if (rest.length >= 4) parts.push(rest);
     let j = i + 1;
-    if (!time && j < lines.length && TRE.test(lines[j])) { time = lines[j]; j++; }
-    while (j < lines.length && parts.length < 2 && !DRE.test(lines[j]) && lines[j].length < 200) { parts.push(lines[j]); j++; }
-    const t = parseTime(m[1] + ' ' + (time || '00:00'));
+    if (!fd.hasTime && j < lines.length && TRE.test(lines[j])) { const hm = lines[j].split(':'); t += (+hm[0]) * 3600000 + (+hm[1]) * 60000; j++; }
+    while (j < lines.length && parts.length < 2 && !findDate(lines[j]) && lines[j].length < 200) { if (JUNK.test(lines[j])) break; parts.push(lines[j]); j++; }
     const txt = parts.join(', ').trim();
     if (!t || t < Date.UTC(2020, 0, 1) || t > now + 3600000) continue;
     if (txt.length < 4 || JUNK.test(txt) || txt.toUpperCase() === n) continue;
     out.push({ t, text: txt, place: '' });
   }
   return out;
+}
+function stableT(text) {
+  S.seen = S.seen || {};
+  if (Object.keys(S.seen).length > 300) S.seen = {};
+  if (!S.seen[text]) S.seen[text] = Date.now();
+  return S.seen[text];
 }
 // [id, название, адрес ({n} — номер), заполнять форму, область]
 const WEB = [
@@ -300,16 +337,28 @@ const WEB = [
 ];
 WEB.forEach(([id, name, tpl, form, scope]) => {
   PROVIDERS.push({
-    id, name, web: true,
+    id, name, web: true, orders: id === 'wmypoint',
     applies: (d) => scope === 'all' || (scope === 'kz' ? (d.country === 'KZ' || d.country === '') : d.country !== 'KZ'),
     async run(n) {
-      const g = await scrape(tpl.replace('{n}', encodeURIComponent(n)), n, form);
-      if (!g) throw new Error('страница недоступна');
-      let d; try { d = JSON.parse(g); } catch (e) { throw new Error('не удалось прочитать'); }
+      const url = tpl.replace('{n}', encodeURIComponent(n));
+      const fail = (msg, dbg) => { const er = new Error(msg); er.dbg = dbg; throw er; };
+      const g = await scrape(url, n, form);
+      if (!g) fail('страница недоступна', { url, filled: 0, textLen: 0, jsonCount: 0, text: '', json: [] });
+      let d; try { d = JSON.parse(g); } catch (e) { fail('не удалось прочитать', { url, filled: 0, textLen: 0, jsonCount: 0, text: String(g).slice(0, 500), json: [] }); }
+      const txt = String(d.text || '');
+      const dbg = { url: d.url || url, filled: d.filled || 0, textLen: txt.length, jsonCount: (d.json || []).length,
+        text: txt.replace(/\s+/g, ' ').slice(0, 700), json: (d.json || []).slice(0, 3).map((j) => String(j).slice(0, 300)) };
       let ev = [];
       (d.json || []).forEach((t) => { const j = parseJson(t); if (j) ev = ev.concat(genericEvents(j)); });
-      if (!ev.length) ev = parseTextEvents(d.text || '', n);
-      if (!ev.length) throw new Error(d.ok ? 'событий не найдено' : 'результата нет на странице');
+      if (!ev.length) ev = parseTextEvents(txt, n, form);
+      if (!ev.length && form && d.filled) {
+        const lines = txt.split(/\n+/).map((x) => x.trim()).filter((x) => x.length >= 4 && !JUNK.test(x)).slice(0, 6);
+        const joined = lines.join('; ');
+        if (NOTFOUND.test(joined)) fail('сайт: ' + joined.slice(0, 50), dbg);
+        if (joined.length >= 10 && joined.length <= 500) ev = [{ t: stableT(joined), text: 'На сайте: ' + joined, place: '' }];
+      }
+      if (!ev.length) fail(!d.filled && form ? 'форма не заполнилась' : (d.ok ? 'событий не найдено' : 'результата нет на странице'), dbg);
+      ev.dbg = dbg;
       return ev;
     },
   });
@@ -319,11 +368,12 @@ WEB.forEach(([id, name, tpl, form, scope]) => {
 async function runProvider(prov, n) {
   try {
     let ev = await prov.run(n);
+    const dbg = ev && ev.dbg;
     ev = (ev || []).filter((e) => e && e.t && e.text);
-    if (!ev.length) return { ok: false, msg: 'нет данных', ev: [] };
-    return { ok: true, msg: ev.length + ' событ.', ev };
+    if (!ev.length) return { ok: false, msg: 'нет данных', ev: [], dbg };
+    return { ok: true, msg: ev.length + ' событ.', ev, dbg };
   } catch (e) {
-    return { ok: false, msg: String(e.message || e).slice(0, 60), ev: [] };
+    return { ok: false, msg: String(e.message || e).slice(0, 60), ev: [], dbg: e && e.dbg };
   }
 }
 function mergeEvents(old, add) {
@@ -335,15 +385,15 @@ function mergeEvents(old, add) {
   });
   return out;
 }
-const hasTrack = (p) => p.numbers.some((x) => detect(x.n).kind === 'track');
+const hasTrack = (p) => p.numbers.some((x) => detect(x.n).kind === 'track' || (S.web && A && A.scrape));
 async function refreshParcel(p) {
   if (p.busy) return 0;
   p.busy = true; p.sources = {};
   const jobs = [];
   p.numbers.forEach((num) => {
     const d = detect(num.n);
-    if (d.kind !== 'track') return;
     PROVIDERS.forEach((prov) => {
+      if (d.kind !== 'track' && !prov.orders) return;
       if (prov.key && !S.keys[prov.key]) return;
       if (prov.web && (!S.web || !(A && A.scrape))) return;
       if (prov.applies && !prov.applies(d)) return;
@@ -356,7 +406,7 @@ async function refreshParcel(p) {
   const before = p.events.length;
   let all = p.events.slice();
   await Promise.all(jobs.map((j) => runProvider(j.prov, j.num).then((r) => {
-    p.sources[j.prov.id + '|' + j.num] = { name: j.prov.name, num: j.num, ok: r.ok, msg: r.msg };
+    p.sources[j.prov.id + '|' + j.num] = { name: j.prov.name, num: j.num, ok: r.ok, msg: r.msg, dbg: r.dbg };
     if (r.ok) {
       all = mergeEvents(all, r.ev.map((e) => ({ t: e.t, text: ru(e.text), place: e.place, src: j.prov.name, num: j.num })));
       p.events = all; p.stage = calcStage(p);
@@ -465,7 +515,7 @@ function vHome() {
       p.numbers.map((x) => esc(x.n)).join(' → ') + '</div></div>' +
       (p.busy ? '<span class="chip"><span class="spin"></span> ' + (p.prog ? p.prog.done + '/' + p.prog.total : '') + '</span>' : '<span class="chip ' + (st === 6 ? 'ok' : st >= 0 ? 'acc' : '') + '">' + (st >= 0 ? esc(STAGE_FULL[st]) : 'Ждём данные') + '</span>') + '</div>' +
       (last ? '<div class="last">' + esc(last.text) + '</div><div class="muted" style="margin-top:4px">' + fmt(last.t) + (last.place ? ' · ' + esc(last.place) : '') + '</div>' :
-        '<div class="muted" style="margin-top:8px">' + (detect(first.n).kind === 'track' ? 'Событий пока нет. Потяните «обновить».' : esc(detect(first.n).label) + ' — добавьте трек-номер посылки') + '</div>') +
+        '<div class="muted" style="margin-top:8px">' + (hasTrack(p) ? 'Событий пока нет. Потяните «обновить».' : esc(detect(first.n).label) + ' — добавьте трек-номер посылки') + '</div>') +
       '<div class="bar"><i style="width:' + ((st + 1) / 7 * 100) + '%"></i></div></div>';
   }).join('');
   v.querySelectorAll('.card').forEach((c) => (c.onclick = () => go('detail', { id: c.dataset.id })));
@@ -494,16 +544,16 @@ function vDetail() {
   p.numbers.forEach((x) => {
     const d = detect(x.n);
     if (d.kind === 'ali') {
-      h += '<div class="card"><div class="hint"><b>Это номер заказа AliExpress.</b> Трек-номер посылки (LP…, AE… или номер почты) виден в приложении AliExpress: Заказы → Отследить. Скопируйте его и добавьте сюда кнопкой «+ Добавить номер» — тогда маршрут подтянется автоматически.</div><div class="btns"><button class="btn sm" data-open="ali" data-n="' + esc(x.n) + '">Открыть заказ</button><button class="btn ghost sm" data-app="com.alibaba.aliexpresshd">Приложение AliExpress</button></div></div>';
+      h += '<div class="card"><div class="hint"><b>Это номер заказа AliExpress.</b> Сайт MyPoint проверяется автоматически по номеру заказа. Трек-номер посылки (LP…, AE… или номер почты) виден в приложении AliExpress: Заказы → Отследить. Скопируйте его и добавьте сюда кнопкой «+ Добавить номер» — тогда маршрут подтянется автоматически.</div><div class="btns"><button class="btn sm" data-open="ali" data-n="' + esc(x.n) + '">Открыть заказ</button><button class="btn ghost sm" data-app="com.alibaba.aliexpresshd">Приложение AliExpress</button></div></div>';
     } else if (d.kind === 'pdd') {
-      h += '<div class="card"><div class="hint"><b>Это номер заказа Pinduoduo.</b> Pinduoduo не отдаёт данные посылки вне своего приложения. Откройте заказ в Pinduoduo → «Логистика» и скопируйте номер отправления (YT…, SF…, JT… и т.п.), затем добавьте его кнопкой «+ Добавить номер».</div><div class="btns"><button class="btn sm" data-app="com.xunmeng.pinduoduo">Открыть Pinduoduo</button></div></div>';
+      h += '<div class="card"><div class="hint"><b>Это номер заказа Pinduoduo.</b> Сайт MyPoint проверяется автоматически по номеру заказа. Pinduoduo не отдаёт данные посылки вне своего приложения. Откройте заказ в Pinduoduo → «Логистика» и скопируйте номер отправления (YT…, SF…, JT… и т.п.), затем добавьте его кнопкой «+ Добавить номер».</div><div class="btns"><button class="btn sm" data-app="com.xunmeng.pinduoduo">Открыть Pinduoduo</button></div></div>';
     }
   });
 
-  const srcs = Object.values(p.sources || {});
+  const srcs = Object.keys(p.sources || {}).map((k) => Object.assign({ k }, p.sources[k]));
   if (srcs.length) {
-    h += '<h2>Источники</h2><div class="card">' + srcs.map((s) => '<div class="row" style="padding:4px 0"><div class="grow">' + esc(s.name) + (p.numbers.length > 1 ? ' <span class="muted">' + esc(s.num.slice(0, 6)) + '…</span>' : '') + '</div>' + (s.pending ? '<span class="chip"><span class="spin"></span> проверяю</span>' : '<span class="chip ' + (s.ok ? 'ok' : 'bad') + '">' + (s.ok ? '✓ ' : '✕ ') + esc(s.msg) + '</span>') + '</div>').join('') +
-      '<div class="hint" style="margin-top:8px">Если источники не отвечают — проверьте номер на сайтах кнопкой ниже или добавьте API-ключ в настройках.</div></div>';
+    h += '<h2>Источники</h2><div class="card">' + srcs.map((s) => '<div class="row" ' + (s.dbg ? 'data-dbg="' + esc(s.k) + '" style="padding:6px 0;cursor:pointer"' : 'style="padding:4px 0"') + '><div class="grow">' + esc(s.name) + (p.numbers.length > 1 ? ' <span class="muted">' + esc(s.num.slice(0, 6)) + '…</span>' : '') + '</div>' + (s.pending ? '<span class="chip"><span class="spin"></span> проверяю</span>' : '<span class="chip ' + (s.ok ? 'ok' : 'bad') + '">' + (s.ok ? '✓ ' : '✕ ') + esc(s.msg) + '</span>') + '</div>').join('') +
+      '<div class="hint" style="margin-top:8px">Нажмите на источник, чтобы увидеть, что вернул сайт. Если он не отвечает — проверьте номер вручную кнопкой ниже или добавьте API-ключ в настройках.</div></div>';
   }
 
   const srcNames = Array.from(new Set(p.events.map((e) => e.src)));
@@ -520,6 +570,7 @@ function vDetail() {
   v.innerHTML = h;
 
   v.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { if (A) A.copy(b.dataset.copy); toast('Номер скопирован'); }));
+  v.querySelectorAll('[data-dbg]').forEach((r) => (r.onclick = () => dbgSheet(p, r.dataset.dbg)));
   v.querySelectorAll('[data-sf]').forEach((b) => (b.onclick = () => { R.sf = b.dataset.sf || null; render(); }));
   v.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { p.numbers.splice(+b.dataset.rm, 1); p.events = []; save(); doRefresh(p); }));
   v.querySelectorAll('[data-open="ali"]').forEach((b) => (b.onclick = () => openUrl('AliExpress', SERVICES.find((x) => x[0] === 'AliExpress')[1].replace('{n}', encodeURIComponent(b.dataset.n)))));
@@ -537,6 +588,18 @@ function vDetail() {
   });
 }
 
+function dbgSheet(p, k) {
+  const s = p.sources[k]; if (!s || !s.dbg) return;
+  const d = s.dbg;
+  const rep = [s.name + ' · ' + s.num + ' — ' + s.msg, 'Адрес: ' + d.url, 'Форма заполнена: ' + (d.filled ? 'да' : 'нет'),
+    'Текст страницы: ' + d.textLen + ' симв.', 'JSON-ответов: ' + d.jsonCount, 'Текст: ' + d.text, 'JSON: ' + (d.json || []).join(' || ')].join('\n');
+  openSheet('<h3>' + esc(s.name) + '</h3><div class="muted">' + esc(s.msg) + '</div><label class="l">Что увидел скрытый браузер</label>' +
+    '<div class="hint" style="white-space:pre-wrap;word-break:break-word;max-height:42vh;overflow:auto;user-select:text">' + esc(rep) + '</div>' +
+    '<div class="btns"><button class="btn block" id="cp">Скопировать отчёт</button><button class="btn ghost block" id="op">Открыть сайт</button></div>', () => {
+    $('#cp').onclick = () => { if (A) A.copy(rep); toast('Отчёт скопирован'); };
+    $('#op').onclick = () => { closeSheet(); if (A && /mypoint/i.test(d.url)) { A.copy(s.num); toast('Номер скопирован — вставьте в поле'); } openUrl(s.name, d.url); };
+  });
+}
 function openUrl(title, url) { if (A && A.openIn) A.openIn(title, url); else window.open(url, '_blank'); }
 
 function checkSheet(p) {
@@ -651,13 +714,12 @@ async function doRefresh(p) {
   if (p.busy) { toast('Проверка уже идёт'); return; }
   const d = await refreshParcel(p);
   if (!p.events.length) {
-    const hasTrack = p.numbers.some((x) => detect(x.n).kind === 'track');
-    toast(hasTrack ? 'Данных пока нет — попробуйте позже' : 'Добавьте трек-номер посылки');
+    toast(hasTrack(p) ? 'Данных пока нет — попробуйте позже' : 'Добавьте трек-номер посылки');
   } else if (d > 0) toast('Новых событий: ' + d);
   else toast('Без изменений');
 }
 async function refreshAll() {
-  const list = S.parcels.filter((p) => p.stage !== 6 && p.numbers.some((x) => detect(x.n).kind === 'track'));
+  const list = S.parcels.filter((p) => p.stage !== 6 && hasTrack(p));
   if (!list.length) { toast('Нечего обновлять'); return; }
   toast('Обновляю ' + list.length + '…');
   for (const p of list) { try { await refreshParcel(p); } catch (e) {} }
@@ -668,7 +730,7 @@ async function refreshAll() {
 S.parcels.forEach((p) => { p.busy = false; p.prog = null; });
 applyTheme(); applyFont(); render();
 setTimeout(() => {
-  S.parcels.filter((p) => p.stage !== 6 && (!p.updated || Date.now() - p.updated > 30 * 60000) && p.numbers.some((x) => detect(x.n).kind === 'track'))
+  S.parcels.filter((p) => p.stage !== 6 && (!p.updated || Date.now() - p.updated > 30 * 60000) && hasTrack(p))
     .reduce((pr, p) => pr.then(() => refreshParcel(p).catch(() => {})), Promise.resolve());
 }, 800);
 window.__rp = { parseTextEvents, mergeEvents, S, detect, classify, genericEvents, parseTime, calcStage, refreshParcel, go };

@@ -211,34 +211,46 @@ public class MainActivity extends Activity {
 
     /** Забирает текст страницы и пойманные JSON, проверяет, что результат уже появился. */
     private static final String GRAB_JS = """
-(function(n){
+(function(n,f){
   var t=document.body?document.body.innerText:'';
+  var nl=String.fromCharCode(10);
+  if(window.__rpBase!==undefined){var bs={};window.__rpBase.split(nl).forEach(function(l){bs[l.trim()]=1;});t=t.split(nl).filter(function(l){return !bs[l.trim()];}).join(nl);}
   var tu=t.toUpperCase();
-  var re=new RegExp('[0-9]{1,2}[./][0-9]{1,2}[./][0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2}');
-  var caps=(window.__rpCap||[]).filter(function(c){return c.toUpperCase().indexOf(n)>=0;}).slice(-8);
-  var ok=(re.test(t)&&tu.indexOf(n)>=0)||caps.length>0;
-  return JSON.stringify({text:t.slice(0,40000),json:caps,ok:ok,url:location.href});
-})(__N__)
+  var re=new RegExp('[0-9]{1,2}[./][0-9]{1,2}[./][0-9]{2,4}|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2} (янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)','i');
+  var caps=(window.__rpCap||[]).filter(function(c){return f||c.toUpperCase().indexOf(n)>=0;}).slice(-8);
+  var ok=f?((window.__rpFilled===1)&&(re.test(t)||caps.length>0)):((re.test(t)&&tu.indexOf(n)>=0)||caps.length>0);
+  return JSON.stringify({text:t.slice(0,40000),json:caps,ok:ok,url:location.href,filled:window.__rpFilled||0});
+})(__N__,__F__)
 """;
 
-    /** Вставляет номер в поле на странице и нажимает кнопку поиска. */
+    /** Находит поле для номера, вставляет номер и нажимает кнопку поиска рядом с полем. */
     private static final String FILL_JS = """
 (function(n){
   function vis(e){var r=e.getBoundingClientRect();var s=getComputedStyle(e);return r.width>20&&r.height>10&&s.visibility!=='hidden'&&s.display!=='none';}
   var bad=['hidden','checkbox','radio','submit','button','file','password','email','tel','image','range','color','date'];
   var inputs=[].slice.call(document.querySelectorAll('input,textarea')).filter(function(i){var t=(i.type||'text').toLowerCase();return bad.indexOf(t)<0&&!i.disabled&&!i.readOnly&&vis(i);});
   if(!inputs.length)return '0';
+  var kw=/трек|номер|заказ|track|order|number|код|посыл|отслеж/i;
+  function score(i){var s=(i.placeholder||'')+' '+(i.name||'')+' '+(i.id||'')+' '+(i.getAttribute('aria-label')||'');var l=(i.labels&&i.labels[0])?i.labels[0].innerText:'';var sc=kw.test(s+' '+l)?10:0;var r=i.getBoundingClientRect();sc+=Math.min(r.width,400)/100;if(i.closest('header,nav'))sc-=5;return sc;}
+  inputs.sort(function(a,b){return score(b)-score(a);});
   var inp=inputs[0];
+  if(window.__rpBase===undefined){window.__rpBase=document.body.innerText;window.__rpCap=[];}
+  window.__rpFilled=1;
   inp.focus();
   var proto=inp.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto,'value').set.call(inp,n);
   inp.dispatchEvent(new Event('input',{bubbles:true}));
   inp.dispatchEvent(new Event('change',{bubbles:true}));
-  var scope=inp.form||inp.closest('form')||(inp.parentElement&&inp.parentElement.parentElement)||document;
-  var btns=[].slice.call(scope.querySelectorAll('button,input[type=submit],[role=button],a.btn,.btn')).filter(vis);
-  if(!btns.length)btns=[].slice.call(document.querySelectorAll('button,input[type=submit],[role=button]')).filter(vis);
-  var re=/отслед|найти|поиск|track|search|проверить|узнать|искать|find/i;
-  var btn=btns.filter(function(b){return re.test((b.innerText||b.value||b.getAttribute('aria-label')||'')+'');})[0]||btns[0];
+  var re=/отслед|найти|поиск|track|search|проверить|узнать|искать|find|показать|далее/i;
+  function lab(b){return ((b.innerText||b.value||b.getAttribute('aria-label')||'')+'');}
+  var btn=null,el=inp;
+  for(var k=0;k<6&&!btn;k++){
+    el=el.parentElement;if(!el)break;
+    var bs=[].slice.call(el.querySelectorAll('button,input[type=submit],[role=button],a.btn,.btn')).filter(vis);
+    var m=bs.filter(function(b){return re.test(lab(b));})[0];
+    btn=m||(bs.length===1?bs[0]:null);
+  }
+  if(!btn){btn=[].slice.call(document.querySelectorAll('button,input[type=submit],[role=button]')).filter(vis).filter(function(b){return re.test(lab(b));})[0]||null;}
   setTimeout(function(){
     if(btn){btn.click();}
     ['keydown','keypress','keyup'].forEach(function(t){inp.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});
@@ -285,8 +297,8 @@ public class MainActivity extends Activity {
             CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
         } catch (Exception ignored) {
         }
-        w.setTranslationX(-8000);
-        root.addView(w, new FrameLayout.LayoutParams(dp(412), dp(800)));
+        // под основным окном, в пределах экрана: страница считается видимой и отрисовывает результат
+        root.addView(w, 0, new FrameLayout.LayoutParams(dp(412), dp(800)));
         w.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onJsAlert(WebView view, String u, String message, JsResult result) {
@@ -323,7 +335,7 @@ public class MainActivity extends Activity {
         final int[] st = {0, 0, 0, 0, 0};
         final boolean[] fin = {false};
         final Runnable[] loop = new Runnable[1];
-        final String grab = GRAB_JS.replace("__N__", JSONObject.quote(number));
+        final String grab = GRAB_JS.replace("__N__", JSONObject.quote(number)).replace("__F__", form ? "true" : "false");
         final String fill = FILL_JS.replace("__N__", JSONObject.quote(number));
 
         loop[0] = () -> {
