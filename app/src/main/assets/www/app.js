@@ -69,6 +69,7 @@ function http(url, opt) {
 function norm(n) { return String(n || '').trim().toUpperCase().replace(/[\s]+/g, ''); }
 function detect(n) {
   n = norm(n);
+  if (/^PO-\d{3}-\d{8,}$/.test(n)) return { kind: 'temu', label: 'Заказ Temu', country: 'CN' };
   if (/^\d{6}-\d{9,}$/.test(n)) return { kind: 'pdd', label: 'Заказ Pinduoduo', country: 'CN' };
   if (/^\d{15,17}$/.test(n)) return { kind: 'ali', label: 'Заказ AliExpress', country: 'CN' };
   let m = n.match(/^[A-Z]{2}\d{9}([A-Z]{2})$/);
@@ -445,7 +446,7 @@ function go(name, params) {
   R = Object.assign({ name }, params || {}); closeSheet(); render(); $('#view').scrollTop = 0;
   if (name === 'detail') {
     const p = S.parcels.find((x) => x.id === R.id);
-    if (p && !p.busy && p.stage !== 6 && hasTrack(p) && (!p.updated || Date.now() - p.updated > 10 * 60000)) setTimeout(() => doRefresh(p), 80);
+    if (p && !p.busy && p.auto !== false && p.stage !== 6 && hasTrack(p) && (!p.updated || Date.now() - p.updated > 10 * 60000)) setTimeout(() => doRefresh(p), 80);
   }
 }
 window.__back = function () {
@@ -512,7 +513,7 @@ function vHome() {
     const st = p.stage == null ? -1 : p.stage;
     const first = p.numbers[0];
     return '<div class="card tap" data-id="' + p.id + '"><div class="row"><div class="grow"><div class="title">' + esc(p.title || first.n) + '</div><div class="num">' +
-      p.numbers.map((x) => esc(x.n)).join(' → ') + '</div></div>' +
+      p.numbers.map((x) => esc(x.n)).join(' → ') + (p.auto === false ? ' · ⏸ автопоиск выкл' : '') + '</div></div>' +
       (p.busy ? '<span class="chip"><span class="spin"></span> ' + (p.prog ? p.prog.done + '/' + p.prog.total : '') + '</span>' : '<span class="chip ' + (st === 6 ? 'ok' : st >= 0 ? 'acc' : '') + '">' + (st >= 0 ? esc(STAGE_FULL[st]) : 'Ждём данные') + '</span>') + '</div>' +
       (last ? '<div class="last">' + esc(last.text) + '</div><div class="muted" style="margin-top:4px">' + fmt(last.t) + (last.place ? ' · ' + esc(last.place) : '') + '</div>' :
         '<div class="muted" style="margin-top:8px">' + (hasTrack(p) ? 'Событий пока нет. Потяните «обновить».' : esc(detect(first.n).label) + ' — добавьте трек-номер посылки') + '</div>') +
@@ -541,10 +542,13 @@ function vDetail() {
       (p.numbers.length > 1 ? '<button class="btn danger sm" data-rm="' + i + '">✕</button>' : '') + '</div>';
   }).join('') + '<div class="btns"><button class="btn sm" id="addn">+ Добавить номер (Китай / Казахстан)</button><button class="btn ghost sm" id="ren">Переименовать</button></div></div>';
 
+  h += '<div class="card"><div class="row"><div class="grow"><div class="title">Автоматический поиск</div><div class="muted">' + (p.auto === false ? 'Выключен: посылка сама не проверяется' : 'Включён: проверка при открытии и запуске') + '</div></div><button class="btn sm ' + (p.auto === false ? 'ghost' : '') + '" id="au">' + (p.auto === false ? 'Выкл' : 'Вкл') + '</button></div></div>';
   p.numbers.forEach((x) => {
     const d = detect(x.n);
     if (d.kind === 'ali') {
       h += '<div class="card"><div class="hint"><b>Это номер заказа AliExpress.</b> Сайт MyPoint проверяется автоматически по номеру заказа. Трек-номер посылки (LP…, AE… или номер почты) виден в приложении AliExpress: Заказы → Отследить. Скопируйте его и добавьте сюда кнопкой «+ Добавить номер» — тогда маршрут подтянется автоматически.</div><div class="btns"><button class="btn sm" data-open="ali" data-n="' + esc(x.n) + '">Открыть заказ</button><button class="btn ghost sm" data-app="com.alibaba.aliexpresshd">Приложение AliExpress</button></div></div>';
+    } else if (d.kind === 'temu') {
+      h += '<div class="card"><div class="hint"><b>Это номер заказа Temu.</b> Сайт MyPoint проверяется автоматически по номеру заказа. Temu не отдаёт отслеживание вне своего приложения: откройте заказ в Temu → «Отследить» и скопируйте номер отправления (YT…, SF…, LP… и т.п.), затем добавьте его кнопкой «+ Добавить номер» — маршрут подтянется со всех сервисов.</div><div class="btns"><button class="btn sm" data-app="com.einnovation.temu">Открыть Temu</button><button class="btn ghost sm" data-open="temu">Заказы на сайте</button></div></div>';
     } else if (d.kind === 'pdd') {
       h += '<div class="card"><div class="hint"><b>Это номер заказа Pinduoduo.</b> Сайт MyPoint проверяется автоматически по номеру заказа. Pinduoduo не отдаёт данные посылки вне своего приложения. Откройте заказ в Pinduoduo → «Логистика» и скопируйте номер отправления (YT…, SF…, JT… и т.п.), затем добавьте его кнопкой «+ Добавить номер».</div><div class="btns"><button class="btn sm" data-app="com.xunmeng.pinduoduo">Открыть Pinduoduo</button></div></div>';
     }
@@ -574,7 +578,9 @@ function vDetail() {
   v.querySelectorAll('[data-sf]').forEach((b) => (b.onclick = () => { R.sf = b.dataset.sf || null; render(); }));
   v.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { p.numbers.splice(+b.dataset.rm, 1); p.events = []; save(); doRefresh(p); }));
   v.querySelectorAll('[data-open="ali"]').forEach((b) => (b.onclick = () => openUrl('AliExpress', SERVICES.find((x) => x[0] === 'AliExpress')[1].replace('{n}', encodeURIComponent(b.dataset.n)))));
+  v.querySelectorAll('[data-open="temu"]').forEach((b) => (b.onclick = () => openUrl('Temu', 'https://www.temu.com/bgt_orders.html')));
   v.querySelectorAll('[data-app]').forEach((b) => (b.onclick = () => { if (!(A && A.openApp && A.openApp(b.dataset.app))) toast('Приложение не установлено'); }));
+  $('#au').onclick = () => { if (p.auto === false) { p.auto = true; save(); toast('Автопоиск включён'); doRefresh(p); } else { p.auto = false; save(); toast('Автопоиск выключен'); render(); } };
   $('#addn').onclick = () => addNumberSheet(p);
   $('#ren').onclick = () => renameSheet(p);
   $('#chk').onclick = () => checkSheet(p);
@@ -617,7 +623,7 @@ function vServices() {
   setTop('Сервисы', 'Проверка трека на сайтах и в приложениях');
   const v = $('#view');
   v.innerHTML = '<div class="card"><label class="l" style="margin-top:0">Номер для проверки</label><input type="text" id="sn" placeholder="Трек-номер или номер заказа" autocomplete="off"><div class="btns"><button class="btn ghost sm" id="sp">Вставить</button></div></div>' +
-    '<h2>Приложения магазинов</h2><div class="card"><div class="btns" style="margin-top:0"><button class="btn sm" data-app="com.xunmeng.pinduoduo">Pinduoduo</button><button class="btn sm" data-app="com.alibaba.aliexpresshd">AliExpress</button></div></div>' +
+    '<h2>Приложения магазинов</h2><div class="card"><div class="btns" style="margin-top:0"><button class="btn sm" data-app="com.xunmeng.pinduoduo">Pinduoduo</button><button class="btn sm" data-app="com.alibaba.aliexpresshd">AliExpress</button><button class="btn sm" data-app="com.einnovation.temu">Temu</button></div></div>' +
     '<h2>Трекинг-сервисы</h2>' + SERVICES.map((s, i) => '<div class="card tap svc" data-i="' + i + '"><div class="dot" style="background:' + s[2] + '">' + esc(s[3]) + '</div><div class="grow"><div class="title">' + esc(s[0]) + '</div><div class="muted">' + esc(s[4]) + '</div></div><span class="muted">›</span></div>').join('');
   $('#sp').onclick = () => { if (A) { $('#sn').value = A.paste().trim(); } };
   v.querySelectorAll('.svc').forEach((c) => (c.onclick = () => {
@@ -669,7 +675,7 @@ function vFonts() {
 /* ================= Листы ================= */
 function addSheet() {
   openSheet('<h3>Новая посылка</h3><div class="muted">Трек-номер или номер заказа Pinduoduo / AliExpress</div>' +
-    '<label class="l">Номер</label><input type="text" id="an" placeholder="LP00123456789012 / RR123456789KZ" autocomplete="off" autocapitalize="characters">' +
+    '<label class="l">Номер</label><input type="text" id="an" placeholder="LP00123456789012 / RR123456789KZ / PO-123-…" autocomplete="off" autocapitalize="characters">' +
     '<div class="muted" id="ad" style="margin:6px 4px 0;min-height:18px"></div>' +
     '<label class="l">Название (необязательно)</label><input type="text" id="at" placeholder="Например: Чехол для телефона" autocomplete="off">' +
     '<div class="btns"><button class="btn block" id="ok">Добавить и отследить</button><button class="btn ghost block" id="pp">Вставить из буфера</button></div>',
@@ -719,7 +725,7 @@ async function doRefresh(p) {
   else toast('Без изменений');
 }
 async function refreshAll() {
-  const list = S.parcels.filter((p) => p.stage !== 6 && hasTrack(p));
+  const list = S.parcels.filter((p) => p.stage !== 6 && p.auto !== false && hasTrack(p));
   if (!list.length) { toast('Нечего обновлять'); return; }
   toast('Обновляю ' + list.length + '…');
   for (const p of list) { try { await refreshParcel(p); } catch (e) {} }
@@ -730,7 +736,7 @@ async function refreshAll() {
 S.parcels.forEach((p) => { p.busy = false; p.prog = null; });
 applyTheme(); applyFont(); render();
 setTimeout(() => {
-  S.parcels.filter((p) => p.stage !== 6 && (!p.updated || Date.now() - p.updated > 30 * 60000) && hasTrack(p))
+  S.parcels.filter((p) => p.stage !== 6 && p.auto !== false && (!p.updated || Date.now() - p.updated > 30 * 60000) && hasTrack(p))
     .reduce((pr, p) => pr.then(() => refreshParcel(p).catch(() => {})), Promise.resolve());
 }, 800);
 window.__rp = { parseTextEvents, mergeEvents, S, detect, classify, genericEvents, parseTime, calcStage, refreshParcel, go };

@@ -7,6 +7,7 @@
     <queries>
         <package android:name="com.xunmeng.pinduoduo" />
         <package android:name="com.alibaba.aliexpresshd" />
+        <package android:name="com.einnovation.temu" />
     </queries>
 
     <application
