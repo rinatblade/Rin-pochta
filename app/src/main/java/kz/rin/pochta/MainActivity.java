@@ -463,7 +463,7 @@ public class MainActivity extends Activity {
         public void copy(final String text) {
             runOnUiThread(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("Rin-pochta", text));
+                cm.setPrimaryClip(ClipData.newPlainText("Rin-posylka", text));
             });
         }
 

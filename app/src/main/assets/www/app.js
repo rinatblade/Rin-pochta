@@ -5,8 +5,9 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KEY = 'rp.v1';
-let S = { parcels: [], theme: 0, font: 'Roboto', web: true, keys: { t17: '', aftership: '' } };
+let S = { parcels: [], theme: 0, font: 'Roboto', web: true, off: {}, keys: { t17: '', aftership: '' } };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+S.off = S.off || {};
 S.keys = Object.assign({ t17: '', aftership: '' }, S.keys || {});
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const A = window.Android || null;
@@ -208,7 +209,7 @@ const PROVIDERS = [
     },
   },
   {
-    id: 't17', name: '17TRACK', desc: '2000+ перевозчиков (нужен API-ключ)', key: 't17',
+    id: 't17', name: '17TRACK (API)', desc: '2000+ перевозчиков (нужен API-ключ)', key: 't17',
     async run(n) {
       const h = { '17token': S.keys.t17, 'Content-Type': 'application/json' };
       const base = 'https://api.17track.net/track/v2.2/';
@@ -228,7 +229,7 @@ const PROVIDERS = [
     },
   },
   {
-    id: 'aftership', name: 'AfterShip', desc: '900+ перевозчиков (нужен API-ключ)', key: 'aftership',
+    id: 'aftership', name: 'AfterShip (API)', desc: '900+ перевозчиков (нужен API-ключ)', key: 'aftership',
     async run(n) {
       const h = { 'as-api-key': S.keys.aftership, 'Content-Type': 'application/json' };
       const base = 'https://api.aftership.com/tracking/2024-07/trackings';
@@ -395,6 +396,7 @@ async function refreshParcel(p) {
     const d = detect(num.n);
     PROVIDERS.forEach((prov) => {
       if (d.kind !== 'track' && !prov.orders) return;
+      if (S.off[prov.id]) return;
       if (prov.key && !S.keys[prov.key]) return;
       if (prov.web && (!S.web || !(A && A.scrape))) return;
       if (prov.applies && !prov.applies(d)) return;
@@ -452,7 +454,7 @@ function go(name, params) {
 window.__back = function () {
   if (!$('#sheet').hidden) { closeSheet(); return true; }
   if (R.name === 'detail') { go('home'); return true; }
-  if (R.name === 'themes' || R.name === 'fonts') { go('settings'); return true; }
+  if (R.name === 'themes' || R.name === 'fonts' || R.name === 'sources') { go('settings'); return true; }
   if (R.name !== 'home') { go('home'); return true; }
   return false;
 };
@@ -472,13 +474,13 @@ function setTop(title, sub, back, right) {
 }
 function renderNav() {
   const items = [['home', 'Посылки', I.box], ['services', 'Сервисы', I.globe], ['settings', 'Настройки', I.gear]];
-  const cur = R.name === 'detail' ? 'home' : (R.name === 'themes' || R.name === 'fonts') ? 'settings' : R.name;
+  const cur = R.name === 'detail' ? 'home' : (R.name === 'themes' || R.name === 'fonts' || R.name === 'sources') ? 'settings' : R.name;
   $('#nav').innerHTML = items.map((i) => '<button data-g="' + i[0] + '" class="' + (cur === i[0] ? 'on' : '') + '">' + i[2] + '<span>' + i[1] + '</span></button>').join('');
   $('#nav').querySelectorAll('button').forEach((b) => (b.onclick = () => go(b.dataset.g)));
-  $('#nav').style.display = (R.name === 'detail' || R.name === 'themes' || R.name === 'fonts') ? 'none' : 'flex';
+  $('#nav').style.display = (R.name === 'detail' || R.name === 'themes' || R.name === 'fonts' || R.name === 'sources') ? 'none' : 'flex';
 }
 function render() {
-  const fn = { home: vHome, detail: vDetail, services: vServices, settings: vSettings, themes: vThemes, fonts: vFonts }[R.name] || vHome;
+  const fn = { home: vHome, detail: vDetail, services: vServices, settings: vSettings, themes: vThemes, fonts: vFonts, sources: vSources }[R.name] || vHome;
   const y = $('#view').scrollTop;
   const key = R.name + (R.id || '');
   const same = render.last === key;
@@ -500,7 +502,7 @@ function stageBar(st) {
 
 function vHome() {
   const act = S.parcels.filter((p) => p.stage !== 6).length;
-  setTop('Rin-pochta', S.parcels.length ? 'В пути: ' + act + ' · всего: ' + S.parcels.length : 'Китай → Казахстан в одном приложении',
+  setTop('Rin-posylka', S.parcels.length ? 'В пути: ' + act + ' · всего: ' + S.parcels.length : 'Китай → Казахстан в одном приложении',
     false, S.parcels.length ? '<button class="iconbtn" id="ra">' + I.refresh + '</button>' : '');
   const ra = $('#ra'); if (ra) ra.onclick = refreshAll;
   const v = $('#view');
@@ -640,19 +642,59 @@ function vSettings() {
   v.innerHTML = '<h2>Оформление</h2>' +
     '<div class="card tap row" id="gt"><div class="sw" style="width:46px;height:46px;aspect-ratio:auto;background:linear-gradient(160deg,' + t[2].join(',') + ')"><i style="background:' + t[3] + '"></i></div><div class="grow"><div class="title">Тема: ' + esc(t[0]) + '</div><div class="muted">40 тем · ' + (t[1] === 'dark' ? 'тёмная' : 'светлая') + '</div></div><span class="muted">›</span></div>' +
     '<div class="card tap row" id="gf"><div class="grow"><div class="title" style="font-size:20px">Шрифт: ' + esc(S.font) + '</div><div class="muted">40 русских шрифтов</div></div><span class="muted">›</span></div>' +
+    '<h2>Сайты поиска</h2><div class="card tap row" id="gs"><div class="grow"><div class="title">Сайты отслеживания</div><div class="muted">Включено ' + PROVIDERS.filter((x) => !S.off[x.id]).length + ' из ' + PROVIDERS.length + ' · отключайте любые</div></div><span class="muted">›</span></div>' +
     '<h2>Автопроверка</h2><div class="card"><div class="row"><div class="grow"><div class="title">Опрос сайтов автоматически</div><div class="muted">Скрытый браузер сам открывает 11 сервисов, включая MyPoint, и забирает маршрут</div></div><button class="btn sm ' + (S.web ? '' : 'ghost') + '" id="wb">' + (S.web ? 'Вкл' : 'Выкл') + '</button></div></div>' +
     '<h2>Ключи API (необязательно)</h2><div class="card"><div class="hint">С ключами подключаются сервисы <b>17TRACK</b> и <b>AfterShip</b> — данные становятся полнее и достовернее. Ключ хранится только на вашем телефоне.</div>' +
     '<label class="l">17TRACK API-ключ (api.17track.net)</label><input type="password" id="k1" value="' + esc(S.keys.t17) + '" placeholder="не задан" autocomplete="off">' +
     '<label class="l">AfterShip API-ключ (aftership.com)</label><input type="password" id="k2" value="' + esc(S.keys.aftership) + '" placeholder="не задан" autocomplete="off"></div>' +
     '<h2>Данные</h2><div class="card"><button class="btn danger block" id="clr">Удалить все посылки</button></div>' +
-    '<div class="muted" style="text-align:center;margin-top:14px">Rin-pochta ' + '1.0 · Китай → Казахстан</div>';
+    '<div class="muted" style="text-align:center;margin-top:14px">Rin-posylka ' + '1.0 · Китай → Казахстан</div>';
   $('#wb').onclick = () => { S.web = !S.web; save(); R.keep = true; render(); R.keep = false; };
+  $('#gs').onclick = () => go('sources');
   $('#gt').onclick = () => go('themes'); $('#gf').onclick = () => go('fonts');
   $('#k1').onchange = (e) => { S.keys.t17 = e.target.value.trim(); save(); toast('Ключ сохранён'); };
   $('#k2').onchange = (e) => { S.keys.aftership = e.target.value.trim(); save(); toast('Ключ сохранён'); };
   $('#clr').onclick = () => openSheet('<h3>Удалить все посылки?</h3><div class="btns"><button class="btn danger block" id="y">Удалить</button><button class="btn ghost block" id="n">Отмена</button></div>', () => {
     $('#y').onclick = () => { S.parcels = []; save(); go('home'); }; $('#n').onclick = closeSheet;
   });
+}
+
+const SRC_DESC = {
+  cainiao: 'Cainiao (AliExpress), быстрый запрос без ключа',
+  kazpost: 'Казпочта, быстрый запрос без ключа',
+  w17: 'Универсальный трекер 2000+ перевозчиков',
+  wparcels: 'Агрегатор: десятки служб сразу',
+  waftership: 'Мировой агрегатор AfterShip',
+  wtrack24: 'Русскоязычный агрегатор',
+  wmypoint: 'mypoint.kz — Казахстан, работает и по номеру заказа',
+  wkazpost: 'Сайт Казпочты (резервный источник)',
+  wcdek: 'Курьерская доставка CDEK по Казахстану',
+  wcainiao: 'Сайт Cainiao (резервный источник)',
+  wyanwen: 'Китайский перевозчик Yanwen',
+  w4px: 'Китайский перевозчик 4PX',
+  wyun: 'Китайский перевозчик YunExpress',
+  t17: 'Официальный API 17TRACK',
+  aftership: 'Официальный API AfterShip',
+};
+function vSources() {
+  const on = PROVIDERS.filter((x) => !S.off[x.id]).length;
+  setTop('Сайты поиска', 'Включено ' + on + ' из ' + PROVIDERS.length, true);
+  const groups = [
+    ['Быстрые запросы', PROVIDERS.filter((x) => !x.web && !x.key)],
+    ['Через скрытый браузер', PROVIDERS.filter((x) => x.web)],
+    ['По API-ключу', PROVIDERS.filter((x) => x.key)],
+  ];
+  const row = (x) => '<div class="card row" style="margin-bottom:8px"><div class="grow"><div class="title">' + esc(x.name) + '</div><div class="muted">' + esc(SRC_DESC[x.id] || '') +
+    (x.key && !S.keys[x.key] ? ' · <b>ключ не задан</b>' : '') + '</div></div><div class="tg ' + (S.off[x.id] ? '' : 'on') + '" data-id="' + x.id + '"></div></div>';
+  const v = $('#view');
+  v.innerHTML = '<div class="hint" style="margin:0 4px 10px">Приложение опрашивает только включённые сайты. Выключите те, что не нужны или всегда пусты.</div>' +
+    '<div class="btns" style="margin:0 0 4px"><button class="btn sm" id="allon">Включить все</button><button class="btn ghost sm" id="alloff">Выключить все</button></div>' +
+    (!S.web ? '<div class="card" style="margin-top:12px"><div class="hint"><b>Опрос через скрытый браузер выключен</b> в настройках — сайты второй группы сейчас не работают.</div><div class="btns"><button class="btn sm" id="webon">Включить</button></div></div>' : '') +
+    groups.map((g) => '<h2>' + g[0] + '</h2>' + g[1].map(row).join('')).join('');
+  v.querySelectorAll('.tg').forEach((t) => (t.onclick = () => { const id = t.dataset.id; if (S.off[id]) delete S.off[id]; else S.off[id] = true; save(); render(); }));
+  $('#allon').onclick = () => { S.off = {}; save(); render(); };
+  $('#alloff').onclick = () => { PROVIDERS.forEach((x) => { S.off[x.id] = true; }); save(); render(); toast('Все сайты отключены'); };
+  const wo = $('#webon'); if (wo) wo.onclick = () => { S.web = true; save(); render(); };
 }
 
 function vThemes() {
@@ -719,6 +761,7 @@ function renameSheet(p) {
 async function doRefresh(p) {
   if (p.busy) { toast('Проверка уже идёт'); return; }
   const d = await refreshParcel(p);
+  if (hasTrack(p) && !Object.keys(p.sources || {}).length) { toast('Нет включённых сайтов для этого номера — см. Настройки → Сайты поиска'); return; }
   if (!p.events.length) {
     toast(hasTrack(p) ? 'Данных пока нет — попробуйте позже' : 'Добавьте трек-номер посылки');
   } else if (d > 0) toast('Новых событий: ' + d);
